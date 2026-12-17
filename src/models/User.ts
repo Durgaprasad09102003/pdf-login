@@ -28,6 +28,18 @@ const UserSchema = new Schema(
       default: undefined,
     },
 
+    resetPasswordToken: {
+      type: String,
+      default: undefined,
+      select: false,
+    },
+    resetPasswordExpires: {
+      type: Date,
+      default: undefined,
+      select: false,
+    },
+
+
     googleId: {
       type: String,
       unique: true,

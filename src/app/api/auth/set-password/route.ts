@@ -1,6 +1,7 @@
 
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 
 import connectDB from "@/lib/mongodb";
 import User from "@/models/User";
@@ -8,17 +9,11 @@ import { getCurrentUser } from "@/lib/auth";
 
 export async function POST(request: Request) {
   try {
-    // Check whether the user is logged in.
-    const currentUser = await getCurrentUser();
-
-    if (!currentUser) {
-      return NextResponse.json(
-        { message: "Please log in first." },
-        { status: 401 }
-      );
-    }
-
-    const { password, confirmPassword } = await request.json();
+    const {
+      password,
+      confirmPassword,
+      token,
+    } = await request.json();
 
     if (!password || !confirmPassword) {
       return NextResponse.json(
@@ -43,7 +38,55 @@ export async function POST(request: Request) {
 
     await connectDB();
 
-    const user = await User.findById(currentUser._id).select("+password");
+    let user;
+
+    if (token) {
+      const hashedToken = crypto
+        .createHash("sha256")
+        .update(token)
+        .digest("hex");
+
+      user = await User.findOne({
+        resetPasswordToken: hashedToken,
+        resetPasswordExpires: { $gt: new Date() },
+      }).select("+resetPasswordToken +resetPasswordExpires");
+
+      console.log("RESET VALIDATION DEBUG:", {
+        tokenReceived: !!token,
+        tokenLength: token?.length,
+        hashedTokenLength: hashedToken.length,
+        userFound: !!user,
+      });
+
+      if (!user) {
+        return NextResponse.json(
+          { message: "Invalid or expired reset link." },
+          { status: 400 }
+        );
+      }
+
+      user.password = await bcrypt.hash(password, 12);
+
+      user.resetPasswordToken = undefined;
+      user.resetPasswordExpires = undefined;
+
+      await user.save();
+
+      return NextResponse.json({
+        message: "Password reset successfully.",
+      });
+    }
+
+    const currentUser = await getCurrentUser();
+
+    if (!currentUser) {
+      return NextResponse.json(
+        { message: "Please log in first." },
+        { status: 401 }
+      );
+    }
+
+    user = await User.findById(currentUser._id).select("+password");
 
     if (!user) {
       return NextResponse.json(
@@ -52,7 +95,6 @@ export async function POST(request: Request) {
       );
     }
 
-    // Do not allow this endpoint to overwrite an existing password.
     if (user.password) {
       return NextResponse.json(
         { message: "Your password is already set." },
@@ -60,15 +102,14 @@ export async function POST(request: Request) {
       );
     }
 
-    const hashedPassword = await bcrypt.hash(password, 12);
+    user.password = await bcrypt.hash(password, 12);
 
-    user.password = hashedPassword;
     await user.save();
 
-    return NextResponse.json(
-      { message: "Password created successfully." },
-      { status: 200 }
-    );
+    return NextResponse.json({
+      message: "Password created successfully.",
+    });
+
   } catch (error) {
     console.error("SET PASSWORD ERROR:", error);
 
